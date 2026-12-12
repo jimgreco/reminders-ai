@@ -86,6 +86,22 @@ A reminder you delete yourself is not made again. The site's token
 (`COMMITMENTS_TOKEN_SHA256`, bound to `COMMITMENTS_EMAIL`) works on
 `/api/commitments` only; a signed-in user's token does not work there.
 
+
+## What the weekly review sees
+
+The Sunday review also says what got done and what is slipping. For that the
+iPhone sends the server a snapshot on sync: the open reminders and the ones
+completed in the last 30 days, each as its title, list, due date, created and
+completed dates. Never the notes, and never the "Weekly Commitments" list. It
+is sent when the reminders changed since the last one and once a day
+regardless (`PUT /api/reminders/snapshot`); the server keeps only the latest.
+
+The review site reads it with its own token (`GET /api/review/reminders`, the
+commitments token, same 404 rules) and works out the week. This is the one
+place the server holds reminder titles outside an assistant thread. It is a
+read-only copy: nothing in it is ever written back to Reminders, and deleting
+the account deletes it.
+
 ## What is stored where
 
 | Where | What |

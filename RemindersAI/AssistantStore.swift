@@ -26,6 +26,9 @@ final class AssistantStore {
         details = [:]
         sending = []
         lastError = nil
+        // Another account must get its own first snapshot.
+        UserDefaults.standard.removeObject(forKey: Self.snapshotFingerprintKey)
+        UserDefaults.standard.removeObject(forKey: Self.snapshotSentKey)
     }
 
     /// Fetches thread states and applies any queued edits. Runs on launch, on
@@ -67,6 +70,7 @@ final class AssistantStore {
                     "POST", "/api/commitments/report", body: CommitmentReports(items: reports)
                 )
             }
+            await sendReviewSnapshot(session: session, reminders: reminders)
         } catch APIError.offline {
             // Reminders keep working offline; the next sync catches up.
         } catch APIError.signedOut {
@@ -75,6 +79,26 @@ final class AssistantStore {
             lastError = error.localizedDescription
         }
     }
+
+    /// The weekly review reads what got done and what is slipping from a
+    /// snapshot of the reminders. It is sent when they changed since the last
+    /// one, and once a day regardless; a send that fails is tried next sync.
+    private func sendReviewSnapshot(session: Session, reminders: RemindersStore) async {
+        guard let snapshot = reminders.reviewSnapshot() else { return }
+        let defaults = UserDefaults.standard
+        let fingerprint = ReviewSnapshotBuilder.fingerprint(snapshot)
+        guard ReviewSnapshotBuilder.shouldSend(
+            fingerprint: fingerprint, lastFingerprint: defaults.string(forKey: Self.snapshotFingerprintKey),
+            lastSent: defaults.object(forKey: Self.snapshotSentKey) as? Date, now: Date()
+        ) else { return }
+        let sent: EmptyResponse? = try? await session.request("PUT", "/api/reminders/snapshot", body: snapshot)
+        guard sent != nil else { return }
+        defaults.set(fingerprint, forKey: Self.snapshotFingerprintKey)
+        defaults.set(Date(), forKey: Self.snapshotSentKey)
+    }
+
+    private static let snapshotFingerprintKey = "reviewSnapshotFingerprint"
+    private static let snapshotSentKey = "reviewSnapshotSentAt"
 
     private func store(_ detail: ThreadDetail) {
         details[detail.reminderId] = detail

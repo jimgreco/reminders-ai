@@ -520,6 +520,21 @@ final class RemindersStore {
         }
     }
 
+    // MARK: Snapshot for the weekly review
+
+    /// The open reminders and the ones completed in the last 30 days, as the
+    /// weekly review reads them. Nil without access to Reminders.
+    func reviewSnapshot() -> ReviewSnapshot? {
+        guard access == .granted else { return nil }
+        let sources = items.map {
+            ReviewSnapshotBuilder.Source(
+                title: $0.title, list: $0.listTitle, due: DueDate.string(from: $0.due), created: $0.created,
+                isCompleted: $0.isCompleted, completionDate: $0.completionDate
+            )
+        }
+        return ReviewSnapshotBuilder.make(from: sources, timeZone: TimeZone.current.identifier)
+    }
+
     // MARK: Commitments from the weekly review
 
     /// Brings Reminders in step with the commitments the server sent: makes a

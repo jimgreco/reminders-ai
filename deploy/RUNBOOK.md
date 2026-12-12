@@ -168,3 +168,27 @@ ones you checked off. Off until both variables below are set.
 The token works on `/api/commitments` only and cannot choose another account.
 To turn the link off, clear either variable and recreate the service; reminders
 already made stay in Reminders.
+
+## 8. Reminders in the weekly review (optional)
+
+The iPhone sends a snapshot of the open and recently completed reminders
+(titles, lists and dates; never notes), and the weekly review site reads the
+latest one. It uses the commitments token and account from §7, so there is
+nothing new to configure.
+
+1. Apply the migration `db/005_reminder_snapshots.sql` (§3, with the released
+   image). Until then the phone's snapshot is refused and tried again on each
+   sync, and the review shows reminders as unavailable; everything else works
+   as before.
+2. Install the app build that sends the snapshot (TestFlight) and open it once.
+3. Check from the Mac: prints `{"snapshot":{...}}` with `reportedAt` from the
+   last sync, or `{"snapshot":null}` before the phone has reported.
+
+   ```bash
+   curl -s -H "Authorization: Bearer $(cat ~/wr-tokens/tasks-commitments.token)" https://tasks.jim-greco.com/api/review/reminders | head -c 200; echo
+   ```
+
+To stop it, clear either variable from §7 (the route becomes a 404; the
+commitments link goes off with it) or delete the row in
+`rai_reminder_snapshots`. The phone keeps sending while the build has the
+feature; the server holds only the latest snapshot.
