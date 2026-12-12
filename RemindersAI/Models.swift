@@ -204,6 +204,86 @@ enum CommitmentSync {
 }
 
 /// The reminder as it is on this iPhone, sent along with each message.
+// MARK: Reminders snapshot for the weekly review
+
+/// One reminder as the weekly review sees it: what it is and its dates, never
+/// its notes.
+struct ReviewReminder: Encodable, Equatable, Sendable {
+    var title: String
+    var list: String
+    /// `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, or empty when it has no due date.
+    var due: String
+    var created: String?
+    /// Set on completed reminders only.
+    var completedAt: String?
+}
+
+/// The open reminders and those completed lately, sent to the server so the
+/// Sunday review can say what got done and what is slipping. The server keeps
+/// only the latest one.
+struct ReviewSnapshot: Encodable, Equatable, Sendable {
+    var timeZone: String
+    var open: [ReviewReminder]
+    var completed: [ReviewReminder]
+}
+
+enum ReviewSnapshotBuilder {
+    static let maxItems = 1000
+    static let maxTitle = 200
+    /// A snapshot that hasn't changed is still sent this often, so the review
+    /// can tell a quiet week from a phone that stopped reporting.
+    static let refreshInterval: TimeInterval = 24 * 60 * 60
+
+    /// A reminder reduced to what the snapshot needs.
+    struct Source: Equatable {
+        var title: String
+        var list: String
+        var due: String
+        var created: Date?
+        var isCompleted: Bool
+        var completionDate: Date?
+    }
+
+    /// The commitments list is left out: the review scores those on their own.
+    /// The order is fixed, so the same reminders always make the same snapshot.
+    static func make(from sources: [Source], timeZone: String) -> ReviewSnapshot {
+        let kept = sources.filter { $0.list != CommitmentSync.listTitle }
+        func entry(_ s: Source) -> ReviewReminder {
+            let title = s.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ReviewReminder(
+                title: String((title.isEmpty ? "Untitled" : title).prefix(maxTitle)), list: s.list, due: s.due,
+                created: s.created.map(JSONCoding.timestamp),
+                completedAt: s.isCompleted ? s.completionDate.map(JSONCoding.timestamp) : nil
+            )
+        }
+        func ordered(_ a: ReviewReminder, _ b: ReviewReminder) -> Bool {
+            (a.completedAt ?? "", a.due, a.list, a.title, a.created ?? "") < (b.completedAt ?? "", b.due, b.list, b.title, b.created ?? "")
+        }
+        let open = kept.filter { !$0.isCompleted }.map(entry).sorted(by: ordered)
+        // A completed reminder with no completion date can't be placed in a week.
+        let completed = kept.filter { $0.isCompleted && $0.completionDate != nil }.map(entry).sorted(by: ordered)
+        return ReviewSnapshot(
+            timeZone: timeZone, open: Array(open.prefix(maxItems)),
+            // The most recently completed are the ones the review needs.
+            completed: Array(completed.suffix(maxItems))
+        )
+    }
+
+    /// Stable text for comparing two snapshots.
+    static func fingerprint(_ snapshot: ReviewSnapshot) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let data = try? encoder.encode(snapshot) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Send when the reminders changed, or when the last send is a day old.
+    static func shouldSend(fingerprint: String, lastFingerprint: String?, lastSent: Date?, now: Date) -> Bool {
+        guard let lastFingerprint, let lastSent, lastFingerprint == fingerprint else { return true }
+        return now.timeIntervalSince(lastSent) >= refreshInterval
+    }
+}
+
 struct ReminderSnapshot: Encodable, Sendable {
     var title: String
     var notes: String

@@ -559,6 +559,53 @@ function suite(name, makeStore) {
       await site("PUT", { items: [] });
       await site("PUT", { items: [] }, "/api/commitments?week=2026-01-05");
     });
+
+    test("the phone's reminders snapshot reaches the review site, and only it", async () => {
+      const put = (body, auth = token) => app.call("PUT", "/api/reminders/snapshot", { token: auth, body });
+      const read = (auth = REVIEW_TOKEN, method = "GET") => app.call(method, "/api/review/reminders", { token: auth });
+      const snapshot = {
+        timeZone: "America/New_York",
+        open: [
+          { title: "Renew passport\nnow", list: "Personal", due: "2026-12-01", created: "2026-11-20T15:00:00Z" },
+          { title: "", list: "Home" }
+        ],
+        completed: [{ title: "Book flights", list: "Travel", due: "2026-11-28T09:30", completedAt: "2026-11-27T14:05:00-05:00" }]
+      };
+
+      // The review site's token reads; a signed-in session does not, and the site's token cannot write.
+      assert.equal((await read(token)).status, 404);
+      assert.equal((await app.call("GET", "/api/review/reminders")).status, 404);
+      assert.equal((await read(REVIEW_TOKEN, "PUT")).status, 405);
+      assert.equal((await put(snapshot, REVIEW_TOKEN)).status, 401);
+      assert.deepEqual((await read()).body, { snapshot: null });
+
+      assert.deepEqual((await put(snapshot)).body, { open: 2, completed: 1 });
+      const stored = (await read()).body.snapshot;
+      assert.ok(!Number.isNaN(Date.parse(stored.reportedAt)));
+      assert.equal(stored.timeZone, "America/New_York");
+      assert.deepEqual(stored.open, [
+        { title: "Renew passport now", list: "Personal", due: "2026-12-01", created: "2026-11-20T15:00:00.000Z" },
+        { title: "Untitled", list: "Home", due: "", created: null }
+      ]);
+      assert.deepEqual(stored.completed, [
+        { title: "Book flights", list: "Travel", due: "2026-11-28T09:30", created: null, completedAt: "2026-11-27T19:05:00.000Z" }
+      ]);
+
+      // The latest report replaces the one before.
+      await put({ timeZone: "America/New_York", open: [], completed: [] });
+      assert.deepEqual((await read()).body.snapshot.open, []);
+
+      for (const bad of [
+        { open: [], completed: [] },
+        { timeZone: "Mars/Olympus", open: [], completed: [] },
+        { timeZone: "UTC", open: "x", completed: [] },
+        { timeZone: "UTC", open: [{ title: "x", due: "tomorrow" }], completed: [] },
+        { timeZone: "UTC", open: [], completed: [{ title: "x" }] },
+        { timeZone: "UTC", open: Array.from({ length: 1001 }, () => ({ title: "x" })), completed: [] }
+      ]) {
+        assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
+      }
+    });
   });
 }
 

@@ -4,6 +4,7 @@ import { cleanLocation } from "./context.js";
 import {
   CommitmentError, followSince, forPhone, forReviewSite, serviceTokenMatches, validWeek, validateCommitments, validateReports
 } from "./commitments.js";
+import { SnapshotError, validateSnapshot } from "./snapshot.js";
 import appleSignin from "apple-signin-auth";
 import { OAuth2Client } from "google-auth-library";
 
@@ -15,6 +16,7 @@ const REFRESH_TTL_MS = 10 * 365 * 24 * 60 * 60_000;
 // suspends the app mid-refresh doesn't sign the phone out.
 const REFRESH_GRACE_MS = 24 * 60 * 60_000;
 const MAX_BODY_BYTES = 256 * 1024;
+const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 export const LIMITS = {
   messageChars: 8000, titleChars: 500, notesChars: 20_000,
   // Photos on one message. The app sends JPEGs of at most 1568 px, well under this.
@@ -400,7 +402,34 @@ export function createApp({ store, config, assistant, planner = null, push = nul
       return send(response, 200, forReviewSite(week, await store.listCommitments(owner.id, { week })));
     }
 
+    // The weekly review site reads the owner's latest reminders snapshot (open
+    // reminders, and those completed in the last 30 days) with the same token
+    // and the same 404 rules. Read-only: the site can never change a reminder.
+    if (path === "/api/review/reminders") {
+      if (!config.commitmentsEmail || !serviceTokenMatches(config.commitmentsTokenSha256, request.headers.authorization)) {
+        return send(response, 404, { error: "not found" });
+      }
+      if (method !== "GET") return send(response, 405, { error: "method not allowed" });
+      const owner = await store.getUserByEmail(config.commitmentsEmail);
+      if (!owner) return send(response, 409, { error: "the owner has not signed in to the app yet" });
+      return send(response, 200, { snapshot: await store.getSnapshot(owner.id) });
+    }
+
     const user = await authenticate(request);
+
+    // The iPhone's reminders as it sees them now, for the weekly review. The
+    // latest report replaces the one before; nothing is sent back to Reminders.
+    if (method === "PUT" && path === "/api/reminders/snapshot") {
+      let snapshot;
+      try {
+        snapshot = validateSnapshot(await readJSON(request, MAX_SNAPSHOT_BYTES));
+      } catch (error) {
+        if (error instanceof SnapshotError) throw new HttpError(400, error.message);
+        throw error;
+      }
+      await store.setSnapshot(user.id, snapshot, now());
+      return send(response, 200, { open: snapshot.open.length, completed: snapshot.completed.length });
+    }
 
     if (method === "GET" && path === "/api/me") {
       return send(response, 200, { id: user.id, email: user.email, assistant: assistant.configured });

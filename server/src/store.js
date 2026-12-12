@@ -24,6 +24,7 @@ export class MemoryStore {
     this.devices = new Map();
     this.dismissals = new Map();
     this.commitments = [];
+    this.snapshots = new Map();
   }
 
   async upsertUserByIdentity({ provider, subject, email, emailVerified }) {
@@ -79,6 +80,7 @@ export class MemoryStore {
     for (const [token, d] of this.devices) if (d.userId === userId) this.devices.delete(token);
     this.dismissals.delete(userId);
     this.commitments = this.commitments.filter((c) => c.userId !== userId);
+    this.snapshots.delete(userId);
   }
 
   async #dropThread(id) {
@@ -275,6 +277,16 @@ export class MemoryStore {
       updated += 1;
     }
     return updated;
+  }
+
+  /** The reminders snapshot for the weekly review: the latest one replaces the last. */
+  async setSnapshot(userId, snapshot, reportedAt) {
+    this.snapshots.set(userId, { reportedAt: new Date(reportedAt).toISOString(), ...structuredClone(snapshot) });
+  }
+
+  async getSnapshot(userId) {
+    const found = this.snapshots.get(userId);
+    return found ? structuredClone(found) : null;
   }
 
   async health() {
@@ -660,6 +672,21 @@ export class PostgresStore {
       updated += rowCount;
     }
     return updated;
+  }
+
+  async setSnapshot(userId, snapshot, reportedAt) {
+    await this.pool.query(
+      `INSERT INTO rai_reminder_snapshots (user_id, reported_at, payload) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id) DO UPDATE SET reported_at = EXCLUDED.reported_at, payload = EXCLUDED.payload`,
+      [userId, new Date(reportedAt), JSON.stringify(snapshot)]
+    );
+  }
+
+  async getSnapshot(userId) {
+    const { rows } = await this.pool.query(
+      "SELECT reported_at, payload FROM rai_reminder_snapshots WHERE user_id = $1", [userId]
+    );
+    return rows[0] ? { reportedAt: iso(rows[0].reported_at), ...rows[0].payload } : null;
   }
 
   async health() {

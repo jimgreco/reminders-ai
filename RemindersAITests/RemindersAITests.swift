@@ -138,4 +138,61 @@ final class RemindersAITests: XCTestCase {
         snapshot.location = "New York, NY"
         XCTAssertTrue(String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self).contains("\"location\":\"New York, NY\""))
     }
+
+    func testReviewSnapshotLeavesOutCommitmentsAndNotes() throws {
+        let day = Date(timeIntervalSince1970: 1_796_000_000)
+        func source(_ title: String, list: String = "Personal", due: String = "", done: Date? = nil) -> ReviewSnapshotBuilder.Source {
+            .init(title: title, list: list, due: due, created: day, isCompleted: done != nil, completionDate: done)
+        }
+        var undated = source("No date", done: day)
+        undated.completionDate = nil
+        let snapshot = ReviewSnapshotBuilder.make(from: [
+            source("  Renew passport \n", due: "2026-12-01"),
+            source("Hit 140 g protein", list: CommitmentSync.listTitle),
+            source("", list: "Home"),
+            source("Later", done: day.addingTimeInterval(3600)),
+            source("Earlier", done: day),
+            undated
+        ], timeZone: "America/New_York")
+
+        XCTAssertEqual(snapshot.timeZone, "America/New_York")
+        XCTAssertEqual(snapshot.open.map(\.title), ["Untitled", "Renew passport"])
+        XCTAssertEqual(snapshot.open.last?.due, "2026-12-01")
+        XCTAssertNil(snapshot.open.first?.completedAt)
+        XCTAssertEqual(snapshot.completed.map(\.title), ["Earlier", "Later"])
+        XCTAssertEqual(snapshot.completed.first?.completedAt, JSONCoding.timestamp(day))
+
+        let json = String(decoding: try JSONEncoder().encode(snapshot), as: UTF8.self)
+        XCTAssertFalse(json.contains("notes"))
+        XCTAssertFalse(json.contains("protein"))
+    }
+
+    func testReviewSnapshotIsCappedAndKeepsTheLatestCompleted() {
+        let start = Date(timeIntervalSince1970: 1_796_000_000)
+        let many = (0..<(ReviewSnapshotBuilder.maxItems + 5)).map { i in
+            ReviewSnapshotBuilder.Source(title: String(repeating: "x", count: 300), list: "L", due: "", created: nil,
+                                         isCompleted: true, completionDate: start.addingTimeInterval(Double(i)))
+        }
+        let snapshot = ReviewSnapshotBuilder.make(from: many, timeZone: "UTC")
+        XCTAssertEqual(snapshot.completed.count, ReviewSnapshotBuilder.maxItems)
+        XCTAssertEqual(snapshot.completed.first?.title.count, ReviewSnapshotBuilder.maxTitle)
+        XCTAssertEqual(snapshot.completed.last?.completedAt,
+                       JSONCoding.timestamp(start.addingTimeInterval(Double(ReviewSnapshotBuilder.maxItems + 4))))
+    }
+
+    func testReviewSnapshotIsSentWhenChangedOrADayOld() {
+        let one = ReviewSnapshotBuilder.make(from: [.init(title: "A", list: "L", due: "", created: nil, isCompleted: false, completionDate: nil)], timeZone: "UTC")
+        let same = ReviewSnapshotBuilder.make(from: [.init(title: "A", list: "L", due: "", created: nil, isCompleted: false, completionDate: nil)], timeZone: "UTC")
+        let other = ReviewSnapshotBuilder.make(from: [.init(title: "B", list: "L", due: "", created: nil, isCompleted: false, completionDate: nil)], timeZone: "UTC")
+        let mark = ReviewSnapshotBuilder.fingerprint(one)
+        XCTAssertFalse(mark.isEmpty)
+        XCTAssertEqual(mark, ReviewSnapshotBuilder.fingerprint(same))
+        XCTAssertNotEqual(mark, ReviewSnapshotBuilder.fingerprint(other))
+
+        let now = Date(timeIntervalSince1970: 1_796_000_000)
+        XCTAssertTrue(ReviewSnapshotBuilder.shouldSend(fingerprint: mark, lastFingerprint: nil, lastSent: nil, now: now))
+        XCTAssertFalse(ReviewSnapshotBuilder.shouldSend(fingerprint: mark, lastFingerprint: mark, lastSent: now.addingTimeInterval(-3600), now: now))
+        XCTAssertTrue(ReviewSnapshotBuilder.shouldSend(fingerprint: mark, lastFingerprint: mark, lastSent: now.addingTimeInterval(-90_000), now: now))
+        XCTAssertTrue(ReviewSnapshotBuilder.shouldSend(fingerprint: mark, lastFingerprint: "x", lastSent: now, now: now))
+    }
 }
