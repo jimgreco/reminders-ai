@@ -469,19 +469,23 @@ function suite(name, makeStore) {
       assert.deepEqual((await app.call("GET", "/api/sync", { token })).body, { threads: [], ops: [], commitments: [] });
     });
 
-    test("refresh tokens rotate, and a lost reply doesn't sign you out", async () => {
+    test("a refresh keeps the same token, so a lost reply or failed save never signs you out", async () => {
       const session = await app.signIn();
       const refresh = (refreshToken) => app.call("POST", "/auth/refresh", { body: { refreshToken } });
       const next = await refresh(session.refreshToken);
       assert.equal(next.status, 200);
-      assert.notEqual(next.body.refreshToken, session.refreshToken);
-      // The phone never saw `next` and retries with the old token.
-      const retry = await refresh(session.refreshToken);
-      assert.equal(retry.status, 200);
-      assert.equal((await refresh(retry.body.refreshToken)).status, 200);
-      // Signing out ends a token for good.
+      assert.equal(next.body.refreshToken, session.refreshToken);
+      assert.ok(next.body.accessToken);
+      assert.equal((await app.call("GET", "/api/sync", { token: next.body.accessToken })).status, 200);
+      // The device never saw that reply, or couldn't save it: the token it has still works, again and again.
+      for (let i = 0; i < 3; i++) assert.equal((await refresh(session.refreshToken)).status, 200);
+      // Each device keeps its own sign-in.
+      const other = await app.signIn();
+      assert.notEqual(other.refreshToken, session.refreshToken);
+      // Signing out ends a token for good, and only that device's.
       assert.equal((await app.call("POST", "/auth/signout", { body: { refreshToken: session.refreshToken } })).status, 200);
       assert.equal((await refresh(session.refreshToken)).status, 401);
+      assert.equal((await refresh(other.refreshToken)).status, 200);
       assert.equal((await refresh("not-a-token")).status, 401);
     });
 
