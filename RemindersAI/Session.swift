@@ -40,13 +40,21 @@ final class Session {
     let baseURL: URL
     private let urlSession: URLSession
     private var refreshTask: Task<Void, Error>?
+    /// The tokens this run has seen. The Keychain keeps them across launches;
+    /// these keep the app signed in even when a Keychain read or write fails
+    /// (a locked phone, a Mac keychain that refuses a write) while it runs.
+    private var accessToken: String?
+    private var refreshToken: String?
 
     init(baseURL: URL = Session.configuredBaseURL, urlSession: URLSession = .shared) {
         self.baseURL = baseURL
         self.urlSession = urlSession
         Keychain.upgradeAccessibility(Session.tokenKeys)
         // Unreadable isn't the same as missing: assume still signed in.
-        isSignedIn = Keychain.lookup("refreshToken") != .missing
+        let saved = Keychain.lookup("refreshToken")
+        isSignedIn = saved != .missing
+        if case .value(let token) = saved { refreshToken = token }
+        accessToken = Keychain.read("accessToken")
         email = Keychain.read("email")
     }
 
@@ -56,8 +64,13 @@ final class Session {
     /// before the phone was first unlocked.
     func resume() {
         Keychain.upgradeAccessibility(Session.tokenKeys)
-        if !isSignedIn, Keychain.read("refreshToken") != nil { isSignedIn = true }
+        if refreshToken == nil, let saved = Keychain.read("refreshToken") { refreshToken = saved }
+        if !isSignedIn, refreshToken != nil { isSignedIn = true }
         if email == nil { email = Keychain.read("email") }
+    }
+
+    private var currentAccessToken: String? {
+        accessToken ?? Keychain.read("accessToken")
     }
 
     nonisolated static var configuredBaseURL: URL {
@@ -96,6 +109,10 @@ final class Session {
     }
 
     private func store(_ response: AuthResponse) {
+        accessToken = response.accessToken
+        // The server hands back the same refresh token on every refresh, so
+        // after sign-in this write only repeats what is already saved.
+        refreshToken = response.refreshToken
         Keychain.write(response.accessToken, key: "accessToken")
         Keychain.write(response.refreshToken, key: "refreshToken")
         Keychain.write(response.user.email, key: "email")
@@ -104,13 +121,15 @@ final class Session {
     }
 
     func signOut() async {
-        if let refresh = Keychain.read("refreshToken") {
+        if let refresh = refreshToken ?? Keychain.read("refreshToken") {
             let _: EmptyResponse? = try? await raw("POST", "/auth/signout", body: ["refreshToken": refresh], token: nil)
         }
         clearTokens()
     }
 
     func clearTokens() {
+        accessToken = nil
+        refreshToken = nil
         Keychain.delete("accessToken")
         Keychain.delete("refreshToken")
         Keychain.delete("email")
@@ -124,10 +143,10 @@ final class Session {
     func request<T: Decodable>(_ method: String, _ path: String, body: (some Encodable)? = nil as String?,
                                timeout: TimeInterval = 45) async throws -> T {
         do {
-            return try await raw(method, path, body: body, token: Keychain.read("accessToken"), timeout: timeout)
+            return try await raw(method, path, body: body, token: currentAccessToken, timeout: timeout)
         } catch APIError.signedOut {
             try await refresh()
-            return try await raw(method, path, body: body, token: Keychain.read("accessToken"), timeout: timeout)
+            return try await raw(method, path, body: body, token: currentAccessToken, timeout: timeout)
         }
     }
 
@@ -136,9 +155,10 @@ final class Session {
         let task = Task { @MainActor in
             defer { self.refreshTask = nil }
             let refresh: String
-            switch Keychain.lookup("refreshToken") {
+            switch self.refreshToken.map(Keychain.Lookup.value) ?? Keychain.lookup("refreshToken") {
             case .value(let value):
                 refresh = value
+                self.refreshToken = value
             case .unavailable:
                 // Locked since a restart: keep the sign-in and try again later.
                 throw APIError.offline
@@ -161,10 +181,10 @@ final class Session {
     /// Bytes of an authenticated GET (a photo), refreshing the access token once on 401.
     func data(_ path: String) async throws -> Data {
         do {
-            return try await rawData(path, token: Keychain.read("accessToken"))
+            return try await rawData(path, token: currentAccessToken)
         } catch APIError.signedOut {
             try await refresh()
-            return try await rawData(path, token: Keychain.read("accessToken"))
+            return try await rawData(path, token: currentAccessToken)
         }
     }
 

@@ -9,12 +9,12 @@ import appleSignin from "apple-signin-auth";
 import { OAuth2Client } from "google-auth-library";
 
 const ACCESS_TTL_MS = 15 * 60_000;
-// Sign-in lasts until you sign out: each refresh extends it, and an idle
-// phone still has years before it would have to sign in again.
+// Sign-in lasts until you sign out. Each device keeps one refresh token for
+// good: a refresh extends it and hands back the same token, never a new one.
+// Rotating it meant any reply lost while the Mac slept or iOS suspended the
+// app, or any Keychain write that failed, left the device holding a token the
+// server had retired, and it was signed out a day later.
 const REFRESH_TTL_MS = 10 * 365 * 24 * 60 * 60_000;
-// A refreshed-away token keeps working this long, so a reply lost when iOS
-// suspends the app mid-refresh doesn't sign the phone out.
-const REFRESH_GRACE_MS = 24 * 60 * 60_000;
 const MAX_BODY_BYTES = 256 * 1024;
 const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 export const LIMITS = {
@@ -244,9 +244,11 @@ export function createApp({ store, config, assistant, planner = null, push = nul
     }
   }
 
-  async function issueSession(user) {
-    const refreshToken = b64url(crypto.randomBytes(32));
-    await store.createSession(user.id, sha256Hex(refreshToken), new Date(now().getTime() + REFRESH_TTL_MS));
+  async function issueSession(user, existingRefreshToken) {
+    const refreshToken = existingRefreshToken ?? b64url(crypto.randomBytes(32));
+    if (!existingRefreshToken) {
+      await store.createSession(user.id, sha256Hex(refreshToken), new Date(now().getTime() + REFRESH_TTL_MS));
+    }
     return {
       accessToken: accessToken(user.id),
       accessTokenExpiresIn: ACCESS_TTL_MS / 1000,
@@ -354,11 +356,14 @@ export function createApp({ store, config, assistant, planner = null, push = nul
       if (retry) return send(response, 429, { error: "rate limited" }, { "retry-after": String(retry) });
       const body = await readJSON(request);
       const session = typeof body.refreshToken === "string" && body.refreshToken.length <= 200
-        ? await store.retireSession(sha256Hex(body.refreshToken), new Date(now().getTime() + REFRESH_GRACE_MS))
+        ? await store.extendSession(sha256Hex(body.refreshToken), new Date(now().getTime() + REFRESH_TTL_MS))
         : null;
       const user = session ? await store.getUser(session.userId) : null;
-      if (!user) return send(response, 401, { error: "invalid refresh token" });
-      return send(response, 200, await issueSession(user));
+      if (!user) {
+        console.warn("refresh rejected: unknown, expired or signed-out token");
+        return send(response, 401, { error: "invalid refresh token" });
+      }
+      return send(response, 200, await issueSession(user, body.refreshToken));
     }
 
     if (method === "POST" && path === "/auth/signout") {

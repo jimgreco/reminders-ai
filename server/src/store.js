@@ -65,10 +65,11 @@ export class MemoryStore {
     return { userId: session.userId };
   }
 
-  async retireSession(tokenHash, graceUntil) {
+  /** A live session's expiry moves out to `until` (never in); null if it is unknown or expired. */
+  async extendSession(tokenHash, until) {
     const session = this.sessions.get(tokenHash);
     if (!session || session.expiresAt <= new Date()) return null;
-    if (graceUntil < session.expiresAt) session.expiresAt = new Date(graceUntil);
+    if (until > session.expiresAt) session.expiresAt = new Date(until);
     return { userId: session.userId };
   }
 
@@ -421,11 +422,11 @@ export class PostgresStore {
     return { userId: rows[0].user_id };
   }
 
-  async retireSession(tokenHash, graceUntil) {
+  async extendSession(tokenHash, until) {
     const { rows } = await this.pool.query(
-      `UPDATE rai_sessions SET expires_at = LEAST(expires_at, $2)
+      `UPDATE rai_sessions SET expires_at = GREATEST(expires_at, $2)
         WHERE token_hash = $1 AND expires_at > now() RETURNING user_id`,
-      [tokenHash, graceUntil]
+      [tokenHash, until]
     );
     return rows[0] ? { userId: rows[0].user_id } : null;
   }

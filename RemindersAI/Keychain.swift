@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import Security
 
 /// Session tokens live in the Keychain, never synced to iCloud or restored to
@@ -40,12 +41,25 @@ enum Keychain {
         return nil
     }
 
+    private static let log = Logger(subsystem: "com.jimgreco.remindersai", category: "keychain")
+
     /// Updates in place so a failed write never leaves the old token deleted.
-    static func write(_ value: String, key: String) {
-        let attributes: [CFString: Any] = [kSecValueData: Data(value.utf8), kSecAttrAccessible: accessible]
-        let status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
-        guard status == errSecItemNotFound else { return }
-        SecItemAdd(query(key).merging(attributes) { $1 } as CFDictionary, nil)
+    /// Returns false, and logs the status, when the value couldn't be saved.
+    @discardableResult
+    static func write(_ value: String, key: String) -> Bool {
+        let data = Data(value.utf8)
+        let attributes: [CFString: Any] = [kSecValueData: data, kSecAttrAccessible: accessible]
+        var status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            status = SecItemAdd(query(key).merging(attributes) { $1 } as CFDictionary, nil)
+        } else if status != errSecSuccess {
+            // Some keychains refuse a change of accessibility class; the value still matters most.
+            status = SecItemUpdate(query(key) as CFDictionary, [kSecValueData: data] as CFDictionary)
+        }
+        if status != errSecSuccess {
+            log.error("Couldn't save \(key, privacy: .public) to the Keychain: \(status)")
+        }
+        return status == errSecSuccess
     }
 
     static func delete(_ key: String) {
