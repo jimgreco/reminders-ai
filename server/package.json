@@ -1,6 +1,6 @@
 {
   "name": "reminders-ai-server",
-  "version": "0.1.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "description": "AI threads for Apple Reminders: a Claude agent works each item, asks questions and queues edits the iPhone applies.",
