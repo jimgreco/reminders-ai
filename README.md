@@ -84,7 +84,8 @@ each Sunday. The ones you accept there become reminders here:
 
 A reminder you delete yourself is not made again. The site's token
 (`COMMITMENTS_TOKEN_SHA256`, bound to `COMMITMENTS_EMAIL`) works on
-`/api/commitments` only; a signed-in user's token does not work there.
+`/api/commitments` and, read-only, `/api/review/reminders` (below) only; a
+signed-in user's token does not work there.
 
 
 ## What the weekly review sees
@@ -107,7 +108,7 @@ the account deletes it.
 | Where | What |
 |---|---|
 | Apple Reminders | every task: title, notes, dates, completion. Nothing is cached elsewhere. |
-| Server database | each thread's messages, the edits waiting for the iPhone, push tokens, sign-in sessions, which reminder ids are dismissed from Plan My Day and until when, and the commitments accepted on the weekly review (their wording, their reminder's id and whether it is checked off). A reminder's details reach the server only when you message the assistant about it or plan your day (a plan is not stored). The name of the town you are in goes with both when location is allowed; it is passed to Claude and not stored. |
+| Server database | each thread's messages, the edits waiting for the iPhone, push tokens, sign-in sessions, which reminder ids are dismissed from Plan My Day and until when, and the commitments accepted on the weekly review (their wording, their reminder's id and whether it is checked off), and the latest reminders snapshot for the weekly review (titles, lists and dates of the open reminders and those completed in the last 30 days; never notes). Beyond that snapshot, a reminder's details reach the server only when you message the assistant about it or plan your day (a plan is not stored). The name of the town you are in goes with both when location is allowed; it is passed to Claude and not stored. |
 | Anthropic | each session's conversation, until the session is deleted. |
 | iPhone Keychain | session tokens, this device only. |
 

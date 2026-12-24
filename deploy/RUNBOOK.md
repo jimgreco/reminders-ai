@@ -165,7 +165,8 @@ ones you checked off. Off until both variables below are set.
    curl -s -H "Authorization: Bearer $(cat ~/wr-tokens/tasks-commitments.token)" 'https://tasks.jim-greco.com/api/commitments?week=2026-11-23'
    ```
 
-The token works on `/api/commitments` only and cannot choose another account.
+The token works on `/api/commitments` and, read-only, `/api/review/reminders`
+(§8) only, and cannot choose another account.
 To turn the link off, clear either variable and recreate the service; reminders
 already made stay in Reminders.
 
