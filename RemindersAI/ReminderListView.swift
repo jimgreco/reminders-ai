@@ -63,8 +63,8 @@ struct ReminderListView: View {
                         }
                     }
                     .swipeActions(edge: .leading) {
-                        Button(item.isCompleted ? "Not Done" : "Done", systemImage: "checkmark") {
-                            Task { await reminders.setCompleted(item, !item.isCompleted) }
+                        Button(reminders.isChecked(item) ? "Not Done" : "Done", systemImage: "checkmark") {
+                            reminders.toggleCompleted(item)
                         }
                         .tint(.green)
                     }
@@ -165,15 +165,7 @@ struct ReminderRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Button {
-                Task { await reminders.setCompleted(item, !item.isCompleted) }
-            } label: {
-                Image(systemName: item.isCompleted ? "largecircle.fill.circle" : "circle")
-                    .font(.title3)
-                    .foregroundStyle(item.isCompleted ? reminders.color(for: item) : .secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(item.isCompleted ? "Mark as not completed" : "Mark as completed")
+            CheckCircle(item: item, tint: reminders.color(for: item))
 
             Button {
                 model.path.append(.thread(item.externalId))
@@ -184,8 +176,9 @@ struct ReminderRow: View {
                             Text(item.priority.marks).foregroundStyle(reminders.color(for: item)).fontWeight(.semibold)
                         }
                         Text(item.title.isEmpty ? "Untitled" : item.title)
-                            .foregroundStyle(item.isCompleted ? .secondary : .primary)
+                            .foregroundStyle(reminders.isChecked(item) ? .secondary : .primary)
                             .multilineTextAlignment(.leading)
+                            .animation(.default, value: reminders.isChecked(item))
                     }
                     if !item.notes.isEmpty {
                         Text(item.notes).font(.subheadline).foregroundStyle(.secondary).lineLimit(2).multilineTextAlignment(.leading)
@@ -194,6 +187,8 @@ struct ReminderRow: View {
                         Text(subtitle)
                             .font(.subheadline)
                             .foregroundStyle(item.isOverdue() ? .red : .secondary)
+                            // A repeating reminder's next date fades in when it is checked off.
+                            .contentTransition(.opacity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -214,6 +209,45 @@ struct ReminderRow: View {
         if let due = item.dueDate { parts.append(DueText.short(due, hasTime: item.hasDueTime)) }
         if item.repeats != .never { parts.append(item.repeats.label) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// The circle that checks a reminder off, animated as in Reminders: the centre
+/// springs in with a light tap, the reminder stays where it is for a moment,
+/// then leaves the list. A repeating reminder fills the same way and then
+/// empties again beside its next date, so the check is seen to have landed.
+struct CheckCircle: View {
+    let item: ReminderItem
+    let tint: Color
+    var font: Font = .title3
+    /// Runs once the completion is saved to Reminders.
+    var whenWritten: (() -> Void)?
+
+    @Environment(RemindersStore.self) private var reminders
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let checked = reminders.isChecked(item)
+        Button {
+            reminders.toggleCompleted(item, whenWritten: whenWritten)
+        } label: {
+            Image(systemName: "circle")
+                .font(font)
+                .foregroundStyle(checked ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary))
+                .overlay {
+                    Circle()
+                        .fill(tint)
+                        .scaleEffect(checked ? 0.58 : (reduceMotion ? 0.58 : 0.05))
+                        .opacity(checked ? 1 : 0)
+                }
+                .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.35, bounce: 0.45), value: checked)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(trigger: checked) { _, now in
+            now ? SensoryFeedback.impact(weight: .light) : SensoryFeedback.selection
+        }
+        .accessibilityLabel(checked ? "Mark as not completed" : "Mark as completed")
     }
 }
 
