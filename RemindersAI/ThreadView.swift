@@ -92,8 +92,8 @@ struct ThreadView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Options", systemImage: "ellipsis.circle") {
                     if let item {
-                        Button(item.isCompleted ? "Mark as Not Completed" : "Mark as Completed", systemImage: "checkmark.circle") {
-                            Task { await reminders.setCompleted(item, !item.isCompleted) }
+                        Button(reminders.isChecked(item) ? "Mark as Not Completed" : "Mark as Completed", systemImage: "checkmark.circle") {
+                            reminders.toggleCompleted(item)
                         }
                     }
                     if status == .working {
@@ -171,16 +171,8 @@ struct ThreadView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let item {
                 HStack(alignment: .top, spacing: 12) {
-                    Button {
-                        Task { await reminders.setCompleted(item, !item.isCompleted) }
-                    } label: {
-                        Image(systemName: item.isCompleted ? "largecircle.fill.circle" : "circle")
-                            .font(.title2)
-                            .foregroundStyle(item.isCompleted ? tint : .secondary)
-                            .padding(.top, 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.isCompleted ? "Mark as not completed" : "Mark as completed")
+                    CheckCircle(item: item, tint: tint, font: .title2)
+                        .padding(.top, 1)
 
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Title", text: $title, axis: .vertical)

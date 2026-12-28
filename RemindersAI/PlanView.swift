@@ -397,14 +397,10 @@ private struct SuggestionRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             // Completes the reminder, like the circle on every reminder row.
-            Button {
-                planner.markFinished(item.externalId)
-                Task { await reminders.setCompleted(item, true) }
-            } label: {
-                Image(systemName: "circle").font(.title3).foregroundStyle(.secondary)
+            // It leaves the plan once the check-off has played and is saved.
+            CheckCircle(item: item, tint: reminders.color(for: item)) {
+                withAnimation { planner.markFinished(item.externalId) }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mark as completed")
 
             VStack(alignment: .leading, spacing: 8) {
                 Button {

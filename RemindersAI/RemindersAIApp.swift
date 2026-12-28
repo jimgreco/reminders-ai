@@ -97,6 +97,7 @@ struct RemindersAIApp: App {
                 .environment(model.planner)
                 .onOpenURL { _ = GIDSignIn.sharedInstance.handle($0) }
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase != .active { Task { await model.reminders.writePendingChecks() } }
                     guard phase == .active else { return }
                     model.session.resume()
                     guard model.session.isSignedIn else { return }

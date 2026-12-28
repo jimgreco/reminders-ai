@@ -171,10 +171,25 @@ final class RemindersStore {
     var lastError: String?
     /// A list change iOS refused, waiting for the person to choose whether to copy instead.
     private(set) var moveRefusal: MoveRefusal?
+    /// Reminders checked off a moment ago (local ids). Their circle shows filled
+    /// while the check-off plays; the change is written to Reminders when it ends.
+    private(set) var checkingOff: Set<String> = []
 
     @ObservationIgnored private let eventStore = EKEventStore()
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingChecks: [String: PendingCheck] = [:]
+
+    private struct PendingCheck {
+        let item: ReminderItem
+        let timer: Task<Void, Never>
+        let whenWritten: (() -> Void)?
+    }
+
+    /// How long a checked-off reminder stays in place, filled in, before it is
+    /// written and leaves the list (or, when it repeats, moves to its next date).
+    /// A second tap inside this time takes the check back, as in Reminders.
+    static let checkOffDelay: Duration = .milliseconds(1100)
 
     func start() async {
         switch EKEventStore.authorizationStatus(for: .reminder) {
@@ -207,7 +222,7 @@ final class RemindersStore {
         }
     }
 
-    func reload() async {
+    func reload(animated: Bool = false) async {
         guard access == .granted else { return }
         lists = eventStore.calendars(for: .reminder)
             .map {
@@ -219,7 +234,12 @@ final class RemindersStore {
         let recent = Calendar.current.date(byAdding: .day, value: -30, to: Date())
         async let open = fetch(eventStore.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: nil))
         async let done = fetch(eventStore.predicateForCompletedReminders(withCompletionDateStarting: recent, ending: nil, calendars: nil))
-        items = await open + done
+        let fetched = await open + done
+        if animated {
+            withAnimation { items = fetched }
+        } else if fetched != items {
+            items = fetched
+        }
     }
 
     private func fetch(_ predicate: NSPredicate) async -> [ReminderItem] {
@@ -293,7 +313,7 @@ final class RemindersStore {
         try eventStore.save(reminder, commit: true)
     }
 
-    private func perform(_ work: () throws -> Void) async {
+    private func perform(animated: Bool = false, _ work: () throws -> Void) async {
         do {
             try work()
             lastError = nil
@@ -303,7 +323,7 @@ final class RemindersStore {
         } catch {
             lastError = error.localizedDescription
         }
-        await reload()
+        await reload(animated: animated)
     }
 
     func add(title: String, notes: String = "", listId: String?, due: DateComponents? = nil) async {
@@ -345,12 +365,60 @@ final class RemindersStore {
         }
     }
 
-    func setCompleted(_ item: ReminderItem, _ completed: Bool) async {
-        await perform {
+    func setCompleted(_ item: ReminderItem, _ completed: Bool, animated: Bool = false) async {
+        await perform(animated: animated) {
             guard let reminder = reminder(id: item.id) else { throw ReminderEditError.missing }
             reminder.isCompleted = completed
             try save(reminder)
         }
+    }
+
+    // MARK: Checking off
+
+    /// Whether the reminder's circle shows filled: completed, or being checked off.
+    func isChecked(_ item: ReminderItem) -> Bool {
+        item.isCompleted || checkingOff.contains(item.id)
+    }
+
+    /// A tap on a reminder's circle. Checking off fills the circle at once and
+    /// writes to Reminders after `checkOffDelay`, so the reminder is seen to be
+    /// checked before it leaves the list or, when it repeats, comes back with its
+    /// next date. A tap during that time takes the check back. Unchecking a
+    /// completed reminder is written at once. `whenWritten` runs after the
+    /// completion is saved.
+    func toggleCompleted(_ item: ReminderItem, whenWritten: (() -> Void)? = nil) {
+        if let pending = pendingChecks.removeValue(forKey: item.id) {
+            pending.timer.cancel()
+            checkingOff.remove(item.id)
+            return
+        }
+        if item.isCompleted {
+            Task { await setCompleted(item, false, animated: true) }
+            return
+        }
+        checkingOff.insert(item.id)
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: RemindersStore.checkOffDelay)
+            guard !Task.isCancelled else { return }
+            await self?.writeCheck(item.id)
+        }
+        pendingChecks[item.id] = PendingCheck(item: item, timer: timer, whenWritten: whenWritten)
+    }
+
+    /// Writes every check-off still playing, without waiting for it to end.
+    /// Called when the app leaves the screen, so none is lost.
+    func writePendingChecks() async {
+        for id in Array(pendingChecks.keys) { await writeCheck(id) }
+    }
+
+    private func writeCheck(_ id: String) async {
+        guard let pending = pendingChecks.removeValue(forKey: id) else { return }
+        pending.timer.cancel()
+        await setCompleted(pending.item, true, animated: true)
+        if lastError == nil { pending.whenWritten?() }
+        // A repeating reminder is open again by now, with its next date: its
+        // circle empties here. One that failed to save empties too.
+        checkingOff.remove(id)
     }
 
     /// Saves the reminder's fields and, when `listId` differs, moves it. Returns the

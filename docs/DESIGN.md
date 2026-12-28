@@ -12,6 +12,7 @@ The Apple Reminders app. Lists, rows, checkboxes and detail screens should look 
 - Questions from the assistant are presented as questions to answer, not as chat noise.
 - Plan My Day is one card at the top of the home screen: up to six picks, each with why and a first step.
 - **Not Suggesting** sits at the bottom of the plan, with Restore.
+- Checking a reminder off plays before it is written: the circle fills with a light tap, the row stays for about a second (tap again to take it back), then it leaves the list. A repeating reminder fills the same way, then empties beside its next date. One control (`CheckCircle`) does this everywhere a reminder has a circle.
 
 ## Rules
 
