@@ -610,6 +610,42 @@ function suite(name, makeStore) {
         assert.equal((await put(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
       }
     });
+
+    test("input the database cannot store is cleaned or refused, not a server error", async () => {
+      const nul = "a\u0000b";
+      // Free text loses the character; the message is still sent.
+      const sent = await app.call("POST", "/api/threads/NUL-1/messages", {
+        token, body: { text: nul, reminder: { ...REMINDER, title: `Call ${nul}`, notes: nul, list: nul, location: nul } }
+      });
+      assert.equal(sent.status, 200);
+      assert.equal(sent.body.title, "Call ab");
+      assert.equal(sent.body.messages.at(-1).text, "ab");
+      assert.equal((await app.call("POST", "/api/threads/NUL-2/messages", { token, body: { text: "hi", reminder: { ...REMINDER, title: "\u0000" } } })).status, 400);
+      assert.equal((await app.call("POST", "/api/ops/00000000-0000-4000-8000-000000000000/ack", { token, body: { error: nul } })).status, 404);
+      // An id is refused: without the character it would name another reminder.
+      assert.equal((await app.call("GET", "/api/threads/a%00b", { token })).status, 400);
+      assert.equal((await app.call("POST", "/api/threads/a%00b/messages", { token, body: { text: "hi", reminder: REMINDER } })).status, 400);
+      assert.equal((await app.call("DELETE", "/api/plan/dismissals/a%00b", { token })).status, 400);
+      assert.equal((await app.call("PUT", "/api/plan/dismissals/a%00b", { token, body: { until: null } })).status, 400);
+      assert.equal((await app.call("POST", "/api/threads/NUL-1/move", { token, body: { to: nul } })).status, 400);
+      const report = { items: [{ week: "2027-01-04", id: "c1", reminderId: nul, done: false }] };
+      assert.equal((await app.call("POST", "/api/commitments/report", { token, body: report })).status, 400);
+      // A date past the year 9999 parses in JavaScript but not in Postgres.
+      const far = await app.call("PUT", "/api/plan/dismissals/FAR-1", { token, body: { until: "+275760-09-13T00:00:00.000Z" } });
+      assert.equal(far.status, 400);
+      // Only the four listed image types, not names every object has.
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0]).toString("base64");
+      for (const mediaType of ["constructor", "toString", "__proto__"]) {
+        const r = await app.call("POST", "/api/threads/IMG-1/messages", { token, body: { text: "hi", reminder: REMINDER, images: [{ mediaType, data: png }] } });
+        assert.equal(r.status, 400, mediaType);
+      }
+      // Ordinary text in any script, and a written-out backslash-u0000, still go through.
+      const id = encodeURIComponent("مرحبا 你好 👨‍👩‍👧");
+      assert.equal((await app.call("PUT", `/api/plan/dismissals/${id}`, { token, body: { until: null } })).status, 200);
+      assert.equal((await app.call("DELETE", `/api/plan/dismissals/${id}`, { token })).status, 200);
+      const ack = await app.call("POST", "/api/ops/00000000-0000-4000-8000-000000000000/ack", { token, body: { error: "\\u0000" } });
+      assert.equal(ack.status, 404);
+    });
   });
 }
 

@@ -121,6 +121,11 @@ async function readJSON(request, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
+// Postgres stores no NUL character, in text or in JSON. Free text loses it;
+// an id that holds one is refused, since dropping it would name another reminder.
+const NUL = "\u0000";
+const withoutNul = (text) => text.replaceAll(NUL, "");
+
 // The reminder as the iPhone sees it when the person sends a message.
 export function validateReminder(value) {
   const r = value && typeof value === "object" ? value : {};
@@ -128,19 +133,19 @@ export function validateReminder(value) {
   const optionalText = (field, max) => {
     if (r[field] === undefined || r[field] === null) return "";
     if (typeof r[field] !== "string" || r[field].length > max) errors.push(`${field} must be text of at most ${max} characters`);
-    return typeof r[field] === "string" ? r[field] : "";
+    return typeof r[field] === "string" ? withoutNul(r[field]) : "";
   };
-  if (typeof r.title !== "string" || !r.title.trim() || r.title.length > LIMITS.titleChars) {
+  if (typeof r.title !== "string" || !withoutNul(r.title).trim() || r.title.length > LIMITS.titleChars) {
     errors.push(`reminder.title is required, at most ${LIMITS.titleChars} characters`);
   }
   const reminder = {
-    title: typeof r.title === "string" ? r.title.trim() : "",
+    title: typeof r.title === "string" ? withoutNul(r.title).trim() : "",
     notes: optionalText("notes", LIMITS.notesChars),
     list: optionalText("list", 200),
     due: optionalText("due", 40),
     timeZone: optionalText("timeZone", 64),
     now: optionalText("now", 40),
-    location: cleanLocation(r.location),
+    location: cleanLocation(typeof r.location === "string" ? withoutNul(r.location) : r.location),
     priority: PRIORITIES.includes(r.priority) ? r.priority : "none",
     completed: r.completed === true
   };
@@ -167,7 +172,7 @@ export function validateImages(value) {
   }
   return value.map((image, index) => {
     const mediaType = image?.mediaType;
-    const magic = IMAGE_TYPES[mediaType];
+    const magic = Object.hasOwn(IMAGE_TYPES, mediaType) ? IMAGE_TYPES[mediaType] : null;
     if (!magic || typeof image.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(image.data)) {
       throw new HttpError(400, `images[${index}] must be a JPEG, PNG, GIF or WebP in base64`);
     }
@@ -508,7 +513,7 @@ export function createApp({ store, config, assistant, planner = null, push = nul
       } catch {
         throw new HttpError(400, "bad reminder id");
       }
-      if (!reminderId || reminderId.length > 255) throw new HttpError(400, "bad reminder id");
+      if (!reminderId || reminderId.length > 255 || reminderId.includes(NUL)) throw new HttpError(400, "bad reminder id");
       if (method === "DELETE") {
         await store.deleteDismissal(user.id, reminderId);
         return send(response, 200, { ok: true });
@@ -519,6 +524,8 @@ export function createApp({ store, config, assistant, planner = null, push = nul
         const date = typeof body.until === "string" ? new Date(body.until) : new Date(NaN);
         if (Number.isNaN(date.getTime())) throw new HttpError(400, "until must be a date or null");
         if (date <= now()) throw new HttpError(400, "until must be in the future");
+        // JavaScript dates run to the year 275760; the database's timestamps do not take those.
+        if (date.getUTCFullYear() > 9999) throw new HttpError(400, "until must be a date or null");
         until = date.toISOString();
       }
       return send(response, 200, await store.setDismissal(user.id, reminderId, until));
@@ -528,7 +535,7 @@ export function createApp({ store, config, assistant, planner = null, push = nul
     if (ackMatch && method === "POST") {
       if (!UUID.test(ackMatch[1])) throw new HttpError(400, "op id must be a UUID");
       const body = await readJSON(request);
-      const error = typeof body.error === "string" && body.error ? body.error.slice(0, 500) : null;
+      const error = typeof body.error === "string" && body.error ? withoutNul(body.error).slice(0, 500) : null;
       const op = await store.ackOp(user.id, ackMatch[1].toLowerCase(), error);
       if (!op) return send(response, 404, { error: "not found" });
       return send(response, 200, { ok: true });
@@ -562,13 +569,13 @@ export function createApp({ store, config, assistant, planner = null, push = nul
       } catch {
         throw new HttpError(400, "bad reminder id");
       }
-      if (!reminderId || reminderId.length > 255) throw new HttpError(400, "bad reminder id");
+      if (!reminderId || reminderId.length > 255 || reminderId.includes(NUL)) throw new HttpError(400, "bad reminder id");
       const action = threadMatch[3];
 
       if (method === "POST" && action === "messages") {
         if (!assistant.configured) return send(response, 503, { error: "The assistant isn't set up on the server yet." });
         const body = await readJSON(request, MAX_MESSAGE_BYTES);
-        const text = typeof body.text === "string" ? body.text.trim() : "";
+        const text = typeof body.text === "string" ? withoutNul(body.text).trim() : "";
         const images = validateImages(body.images);
         if ((!text && !images.length) || text.length > LIMITS.messageChars) {
           throw new HttpError(400, `text or a photo is required; text at most ${LIMITS.messageChars} characters`);
@@ -595,7 +602,7 @@ export function createApp({ store, config, assistant, planner = null, push = nul
         // The reminder got a new id, as EventKit does when it moves to another list.
         const body = await readJSON(request);
         const to = typeof body.to === "string" ? body.to : "";
-        if (!to || to.length > 255) throw new HttpError(400, "to required");
+        if (!to || to.length > 255 || to.includes(NUL)) throw new HttpError(400, "to required");
         try {
           thread = await store.moveThread(user.id, reminderId, to);
         } catch (error) {
