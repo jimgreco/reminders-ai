@@ -94,7 +94,7 @@ export function validateReports(body) {
     if (!validWeek(item.week)) throw new CommitmentError(`${at}.week must be a Monday (YYYY-MM-DD)`);
     if (typeof item.id !== "string" || !ITEM_ID.test(item.id)) throw new CommitmentError(`${at}.id must be c1-c9`);
     const reminderId = item.reminderId ?? null;
-    if (reminderId !== null && (typeof reminderId !== "string" || !reminderId || reminderId.length > 255)) {
+    if (reminderId !== null && (typeof reminderId !== "string" || !reminderId || reminderId.length > 255 || reminderId.includes("\u0000"))) {
       throw new CommitmentError(`${at}.reminderId must be a reminder id or null`);
     }
     const done = item.done === true;
